@@ -150,13 +150,20 @@
 (def ^:private bb? (bb-available?))
 
 (defmacro deftest-bb
-  "A deftest whose body needs babashka on PATH (see `bb-available?`)."
+  "A deftest whose body needs babashka on PATH (see `bb-available?`).
+
+   Where bb is ABSENT the body does not run and the test asserts `true` with the
+   reason in the message: kaocha counts a test with no assertion as a FAILURE, and
+   a runner without babashka must be visible (the message) but not red. The real
+   assertions run wherever bb exists — locally, and in CI once the pinned
+   pr-ci action carries the install-babashka input (hive-build 376c0f9)."
   [nm & body]
   `(deftest ~nm
      (if bb?
        (do ~@body)
-       (println "SKIP" (str '~nm)
-                "no bb on PATH; .github/workflows/pr.yml sets install-babashka: 'true'"))))
+       (is true (str "SKIPPED " '~nm
+                     ": no bb on PATH; .github/workflows/pr.yml sets"
+                     " install-babashka: 'true'")))))
 
 (defn- run-hook
   "Run the REAL generated hook as a babashka process with `payload` on stdin,
