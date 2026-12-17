@@ -11,7 +11,8 @@
             [clojure.test :refer [deftest is testing]]
             [clojure.test.check.generators :as gen]
             [hive-claude.guard.projection :as p]
-            [hive-test.trifecta :refer [deftrifecta]]))
+            [hive-test.trifecta :refer [deftrifecta]]
+            [cheshire.core :as json]))
 
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW) <pedrogbranquinho@gmail.com>
 ;;
@@ -119,13 +120,109 @@
   (let [script (p/dispatcher-script "one line")]
     (is (str/includes? script (str/trim p/hook-ledger-source))
         "the script inlines the very text these tests evaluate")
-    (testing "every fail-open goes through open!, which records, then prints {} and exits 0"
+    (testing "every failure goes through open!, which records, then prints the REFUSAL and exits 0"
       (let [forms (read-string (str "[" (subs script (str/index-of script "(require")) "]"))
             open  (some (fn [f] (when (and (seq? f) (= 'defn (first f)) (= 'open! (second f))) f)) forms)
             text  (pr-str open)]
         (is (some? open))
         (is (str/includes? text "record-unjudged!"))
         (is (< (str/index-of text "record-unjudged!") (str/index-of text "System/exit"))
-            "the record is appended before the process exits")))
-    (testing "a crash of the hook's own code fails open too"
+            "the record is appended before the process exits")
+        (testing "FAIL CLOSED: it prints the refuse literal, never {}"
+          (is (not (str/includes? text "\"{}\""))
+              "printing {} is the bug: Claude Code reads it as no decision and runs the call")
+          (is (str/includes? text "permissionDecision"))
+          (is (str/includes? text "\\\"deny\\\"")))))
+    (testing "a crash of the hook's own code refuses too"
       (is (str/includes? script "hook crashed")))))
+
+(defn- run-hook
+  "Run the REAL generated hook as a babashka process with `payload` on stdin,
+   `env` overlaid. Returns {:out :err :exit} with the two streams captured
+   separately."
+  [script-text payload env]
+  (let [f (java.io.File/createTempFile "hive-guard-hook-" ".bb")]
+    (.deleteOnExit f)
+    (spit f script-text)
+    (.setExecutable f true true)
+    (let [pb (doto (ProcessBuilder. [(or (System/getenv "BB_BIN") "bb") (str f)]))]
+      (doseq [[k v] env] (.put (.environment pb) k v))
+      (let [proc  (.start pb)
+            out-f (future (slurp (.getInputStream proc)))
+            err-f (future (slurp (.getErrorStream proc)))]
+        (with-open [w (java.io.OutputStreamWriter. (.getOutputStream proc))]
+          (.write w (json/generate-string payload))
+          (.flush w))
+        (let [done (.waitFor proc 90 java.util.concurrent.TimeUnit/SECONDS)]
+          {:out  (deref out-f 5000 "")
+           :err  (deref err-f 5000 "")
+           :exit (if done (.exitValue proc) ::timeout)})))))
+
+(defn- dead-port
+  "A loopback port nothing listens on."
+  []
+  (with-open [s (java.net.ServerSocket. 0 (int 1) (java.net.InetAddress/getLoopbackAddress))]
+    (.getLocalPort s)))
+
+(def ^:private hook-payload
+  {:hook_event_name "PreToolUse" :tool_name "Bash"
+   :tool_input {:command "ls"} :session_id "s-1" :cwd "/tmp"})
+
+(deftest the-real-hook-refuses-when-no-seam-answers
+  ;; L1216-GUARD-SEAM-FAIL-CLOSED. The generated hook used to print {} here, and
+  ;; Claude Code reads {} as "no decision" and RUNS the call.
+  (let [script (p/dispatcher-script "Generated from 1 rule(s) covering PreToolUse.")
+        ldg    (str (System/getProperty "java.io.tmpdir")
+                    "/hive-guard-hook-ledger-" (System/nanoTime) ".ednl")
+        {:keys [out err exit]} (run-hook script hook-payload
+                                         {"HIVE_GUARD_NREPL_PORT" (str (dead-port))
+                                          "HIVE_GUARD_LEDGER_PATH" ldg})]
+    (try
+      (testing "it REFUSES, in Claude Code's own shape, and never prints {}"
+        (is (not= "{}" (str/trim out)) (str "the hook allowed the call unjudged: " out))
+        (is (= "deny" (get-in (json/parse-string (str/trim out) true)
+                              [:hookSpecificOutput :permissionDecision]))
+            (str "out=" out))
+        (is (str/includes? (get-in (json/parse-string (str/trim out) true)
+                                   [:hookSpecificOutput :permissionDecisionReason])
+                           "guard error, refused")))
+      (testing "the reason is on stderr and the exit code is Claude's (0: it reads the JSON)"
+        (is (str/includes? err "REFUSED"))
+        (is (str/includes? err "unreachable"))
+        (is (= 0 exit)))
+      (testing "and the allow-because-unreachable is still recorded in the ledger"
+        (is (str/includes? (slurp ldg) ":guard/unjudged"))
+        (is (str/includes? (slurp ldg) "unreachable")))
+      (finally
+        (.delete (java.io.File. ^String ldg))))))
+
+(deftest the-real-hook-refuses-an-unreadable-payload
+  (let [script (p/dispatcher-script "Generated from 1 rule(s) covering PreToolUse.")
+        ldg    (str (System/getProperty "java.io.tmpdir")
+                    "/hive-guard-hook-ledger2-" (System/nanoTime) ".ednl")
+        {:keys [out err exit]} (run-hook script "not a payload map"
+                                         {"HIVE_GUARD_NREPL_PORT" (str (dead-port))
+                                          "HIVE_GUARD_LEDGER_PATH" ldg})]
+    (try
+      (is (= "deny" (get-in (json/parse-string (str/trim out) true)
+                            [:hookSpecificOutput :permissionDecision]))
+          (str "an unreadable payload used to open unjudged; out=" out))
+      (is (str/includes? err "unreadable payload"))
+      (is (= 0 exit))
+      (finally (.delete (java.io.File. ^String ldg))))))
+
+(deftest a-hook-that-prints-empty-braces-would-fail-this-suite
+  ;; The named mutation: the pre-fix printer. Render the hook with the refuser's
+  ;; encoder answering {} (what the hook printed until 2026-12-16) and prove the
+  ;; assertions in the-real-hook-refuses-when-no-seam-answers FAIL on those bytes.
+  (let [broken (with-redefs [p/fail-closed-json (constantly "{}")]
+                 (p/dispatcher-script "x"))
+        ldg    (str (System/getProperty "java.io.tmpdir")
+                    "/hive-guard-hook-ledger3-" (System/nanoTime) ".ednl")
+        {:keys [out exit]} (run-hook broken hook-payload
+                                     {"HIVE_GUARD_NREPL_PORT" (str (dead-port))
+                                      "HIVE_GUARD_LEDGER_PATH" ldg})]
+    (try
+      (is (= "{}" (str/trim out)) "this mutant prints {} and is what the fail-closed assertions kill")
+      (is (= 0 exit))
+      (finally (.delete (java.io.File. ^String ldg))))))
