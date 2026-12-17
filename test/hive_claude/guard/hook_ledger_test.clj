@@ -12,7 +12,8 @@
             [clojure.test.check.generators :as gen]
             [hive-claude.guard.projection :as p]
             [hive-test.trifecta :refer [deftrifecta]]
-            [cheshire.core :as json]))
+            [cheshire.core :as json]
+            [clojure.java.shell :as shell]))
 
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW) <pedrogbranquinho@gmail.com>
 ;;
@@ -136,6 +137,27 @@
     (testing "a crash of the hook's own code refuses too"
       (is (str/includes? script "hook crashed")))))
 
+(defn- bb-available?
+  "True when babashka is on PATH (or BB_BIN). The CI composite action installs it
+   only when a bb.edn exists, and this repo has none, so .github/workflows/pr.yml
+   passes install-babashka: 'true'. Where bb is absent the hook-driving tests
+   SKIP LOUDLY instead of erroring: visible, not red."
+  []
+  (try
+    (zero? (:exit (shell/sh (or (System/getenv "BB_BIN") "bb") "--version")))
+    (catch Throwable _ false)))
+
+(def ^:private bb? (bb-available?))
+
+(defmacro deftest-bb
+  "A deftest whose body needs babashka on PATH (see `bb-available?`)."
+  [nm & body]
+  `(deftest ~nm
+     (if bb?
+       (do ~@body)
+       (println "SKIP" (str '~nm)
+                "no bb on PATH; .github/workflows/pr.yml sets install-babashka: 'true'"))))
+
 (defn- run-hook
   "Run the REAL generated hook as a babashka process with `payload` on stdin,
    `env` overlaid. Returns {:out :err :exit} with the two streams captured
@@ -168,7 +190,7 @@
   {:hook_event_name "PreToolUse" :tool_name "Bash"
    :tool_input {:command "ls"} :session_id "s-1" :cwd "/tmp"})
 
-(deftest the-real-hook-refuses-when-no-seam-answers
+(deftest-bb the-real-hook-refuses-when-no-seam-answers
   ;; L1216-GUARD-SEAM-FAIL-CLOSED. The generated hook used to print {} here, and
   ;; Claude Code reads {} as "no decision" and RUNS the call.
   (let [script (p/dispatcher-script "Generated from 1 rule(s) covering PreToolUse.")
@@ -196,7 +218,7 @@
       (finally
         (.delete (java.io.File. ^String ldg))))))
 
-(deftest the-real-hook-refuses-an-unreadable-payload
+(deftest-bb the-real-hook-refuses-an-unreadable-payload
   (let [script (p/dispatcher-script "Generated from 1 rule(s) covering PreToolUse.")
         ldg    (str (System/getProperty "java.io.tmpdir")
                     "/hive-guard-hook-ledger2-" (System/nanoTime) ".ednl")
@@ -211,7 +233,7 @@
       (is (= 0 exit))
       (finally (.delete (java.io.File. ^String ldg))))))
 
-(deftest a-hook-that-prints-empty-braces-would-fail-this-suite
+(deftest-bb a-hook-that-prints-empty-braces-would-fail-this-suite
   ;; The named mutation: the pre-fix printer. Render the hook with the refuser's
   ;; encoder answering {} (what the hook printed until 2026-12-16) and prove the
   ;; assertions in the-real-hook-refuses-when-no-seam-answers FAIL on those bytes.
