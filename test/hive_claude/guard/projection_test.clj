@@ -16,7 +16,8 @@
             [hive-claude.guard.projection :as p]
             [hive-spi.guard.event :as ge]
             [hive-spi.guard.ports :as gp]
-            [hive-spi.guard.rule :as gr]))
+            [hive-spi.guard.rule :as gr]
+            [cheshire.core :as json]))
 
 ;; Copyright (C) 2026 Pedro Gomes Branquinho (BuddhiLW) <pedrogbranquinho@gmail.com>
 ;;
@@ -304,12 +305,22 @@
         "a port with no seam is a miss that moves on, not an answer")))
 
 (deftest the-script-holds-no-second-encoder
-  (let [script (-> (gp/render-config proj rule-set) :files first :content)]
-    (is (not (str/includes? script "permissionDecision"))
-        "the seam already encoded the decision through this projection; a second
-         encoder in the script is the copy that rots")
-    (is (str/includes? script "hookSpecificOutput")
-        "it forwards what the seam encoded")))
+  (let [script  (-> (gp/render-config proj rule-set) :files first :content)
+        refusal (p/fail-closed-json)]
+    (testing "the script's ONE refuse literal is the projection's own encoder output,
+              decided at render time"
+      (is (str/includes? script (pr-str refusal))
+          "the literal IS fail-closed-json: ->hook-output of the fail-closed
+           decision, so the script carries a literal and no encoder")
+      (is (= "deny" (get-in (json/parse-string refusal true)
+                            [:hookSpecificOutput :permissionDecision])))
+      (testing "and nothing else in the script derives a permissionDecision"
+        (is (= 2 (count (re-seq #"permissionDecision" script)))
+            "key + Reason inside the ONE refuse literal; a second encoder is the copy that rots")
+        (is (not (str/includes? script "(case (:guard/verdict")))))
+    (testing "it still forwards what the seam encoded"
+      (is (str/includes? script "hookSpecificOutput"))
+      (is (str/includes? script "select-keys dec [:hookSpecificOutput :decision :reason :systemMessage]")))))
 
 (deftest a-decision-carrying-no-phase-still-refuses
   (testing ":pre-tool is the only DENIABLE phase, so a deny resolves its hook event
