@@ -25,5 +25,9 @@ jobs:
       - uses: hive-agi/hive-build/.github/actions/pr-ci@663e223e3823dbedd03c5d709b826fcec4b6378e
         with:
           java-version: '21'
+          # FAIL-CLOSED TESTS DRIVE THE REAL GENERATED HOOK with `bb` (see
+          # hive-claude.guard.hook-ledger-test). The composite action installs
+          # babashka only when a bb.edn exists, and this repo has none.
+          install-babashka: 'true'
           maven-username: ${{ secrets.MAVEN_USERNAME }}
           maven-token: ${{ secrets.MAVEN_TOKEN }}
