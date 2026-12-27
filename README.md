@@ -5,7 +5,7 @@
 [![Clojars Project](https://img.shields.io/clojars/v/io.github.hive-agi/hive-claude.svg)](https://clojars.org/io.github.hive-agi/hive-claude)
 [![cljdoc](https://cljdoc.org/badge/io.github.hive-agi/hive-claude)](https://cljdoc.org/d/io.github.hive-agi/hive-claude/CURRENT)
 [![release](https://github.com/hive-agi/hive-claude/actions/workflows/release.yml/badge.svg)](https://github.com/hive-agi/hive-claude/actions/workflows/release.yml)
-[![License: EPL-2.0](https://img.shields.io/badge/License-EPL--2.0-blue.svg)](https://www.eclipse.org/legal/epl-2.0/)
+[![License: MIT + No Capture License 1.1](https://img.shields.io/badge/License-MITNC--1.1-blue.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
 <!-- /hive-badges -->
 
@@ -50,4 +50,4 @@ backend is owned elsewhere, in pure Clojure. No Python dependency remains.
 
 ## License
 
-AGPL-3.0-or-later.
+MIT + No Capture License 1.1 (source-available, not OSI open source); see [LICENSE](LICENSE).

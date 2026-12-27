@@ -1,6 +1,6 @@
 {:lib      io.github.hive-agi/hive-claude
  :minor    1
- :license  {:name "EPL-2.0" :url "https://www.eclipse.org/legal/epl-2.0/"}
+ :license  {:name "LicenseRef-MITNC-1.1" :url "https://github.com/the-shop/mitnc/blob/v1.1/LICENSE"}
  :scm-url  "https://github.com/hive-agi/hive-claude"
  :src-dirs ["src/clj" "src/cljel" "resources"]
  :publish  :clojars}
