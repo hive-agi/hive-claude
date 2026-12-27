@@ -64,13 +64,17 @@
 
         (headless-spawn! [_ ctx opts]
           (let [{:keys [id cwd presets model]} ctx
-                {:keys [task buffer-capacity env-extra]} opts
+                {:keys [task task-id buffer-capacity env-extra]} opts
                 system-prompt (build-spawn-system-prompt cwd opts)
                 result (process/spawn-process! id (cond-> {:cwd cwd
                                                            :task task
                                                            :presets (or (:presets opts) presets)
                                                            :model model
                                                            :buffer-capacity (or buffer-capacity 5000)}
+                                                    ;; task-id rides through so the process's
+                                                    ;; exit is journaled as that task's result
+                                                    ;; and `agent collect` finds it.
+                                                    task-id (assoc :task-id task-id)
                                                     system-prompt (assoc :system-prompt system-prompt)
                                                     env-extra (assoc :env-extra env-extra)))]
             (log/info "Ling spawned headless (process)" {:id id :pid (:pid result) :cwd cwd
@@ -91,20 +95,31 @@
 
         (headless-status [_ ctx ds-status]
           (let [{:keys [id]} ctx
-                headless-info (process/process-status id)]
+                headless-info (process/process-status id)
+                ;; a process that exited carries the classified verdict:
+                ;; :completed for a clean exit 0, :dead with its cause otherwise.
+                verdict (:exit-status headless-info)
+                status (cond
+                         (:alive? headless-info) :idle
+                         (= :completed verdict)  :completed
+                         :else                   :dead)]
             (if ds-status
               (cond-> ds-status
                 headless-info (assoc :headless-alive? (:alive? headless-info)
                                      :headless-pid (:pid headless-info)
                                      :headless-uptime-ms (:uptime-ms headless-info)
                                      :headless-stdout (:stdout headless-info)
-                                     :headless-stderr (:stderr headless-info)))
+                                     :headless-stderr (:stderr headless-info)
+                                     :headless-exit-status verdict
+                                     :headless-exit-cause (:exit-cause headless-info)))
               (when headless-info
-                {:slave/id id
-                 :slave/status (if (:alive? headless-info) :idle :dead)
-                 :ling/spawn-mode :headless
-                 :headless-alive? (:alive? headless-info)
-                 :headless-pid (:pid headless-info)}))))
+                (cond-> {:slave/id id
+                         :slave/status status
+                         :ling/spawn-mode :headless
+                         :headless-alive? (:alive? headless-info)
+                         :headless-pid (:pid headless-info)}
+                  verdict (assoc :headless-exit-status verdict
+                                 :headless-exit-cause (:exit-cause headless-info)))))))
 
         (headless-kill! [_ ctx]
           (let [{:keys [id]} ctx]
