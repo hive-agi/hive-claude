@@ -201,6 +201,23 @@
     (is (str/includes? (:permissionDecisionReason h) "another project"))
     (is (str/includes? (:permissionDecisionReason h) "20261015110032-298a2056"))))
 
+(deftest the-first-line-of-an-ask-names-the-rule-and-the-project
+  (let [headline (fn [decision]
+                   (-> (gp/encode-decision proj (merge {:guard/phase :pre-tool
+                                                        :guard/verdict :ask
+                                                        :guard/reason "why"}
+                                                       decision))
+                       (get-in [:hookSpecificOutput :permissionDecisionReason])
+                       str/split-lines
+                       first))]
+    (is (= "The hive guard asks you before this call runs: rule :guard/session-project-scope, project acme, hive."
+           (headline {:guard/rule-id :guard/session-project-scope
+                      :guard/projects ["acme" "hive"]})))
+    (is (= "The hive guard asks you before this call runs: rule :guard/x."
+           (headline {:guard/rule-id :guard/x})))
+    (is (= "The hive guard asks you before this call runs."
+           (headline {})))))
+
 (deftest an-ask-with-no-phase-still-asks-at-pre-tool
   (is (= "ask" (get-in (gp/encode-decision proj {:guard/verdict :ask :guard/reason "r"})
                        [:hookSpecificOutput :permissionDecision]))))
