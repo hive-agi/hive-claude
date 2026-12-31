@@ -192,10 +192,21 @@
   [{:guard/keys [reason rule-id]}]
   (str "GUARD — " reason (when rule-id (str " [" rule-id "]"))))
 
+(defn- ask-headline
+  "The first line of an ask: which rule asks, and about which project. A
+   terminal prompt can cut everything after it."
+  [{:guard/keys [rule-id projects]}]
+  (let [about (cond-> []
+                rule-id        (conj (str "rule " rule-id))
+                (seq projects) (conj (str "project " (str/join ", " projects))))]
+    (str "The hive guard asks you before this call runs"
+         (when (seq about) (str ": " (str/join ", " about)))
+         ".")))
+
 (defn- ask-text
   "The body Claude Code shows the operator when the guard asks for permission."
-  [{:guard/keys [reason rule-id citations]}]
-  (str "The hive guard asks you before this call runs.\n\n" reason
+  [{:guard/keys [reason rule-id citations] :as decision}]
+  (str (ask-headline decision) "\n\n" reason
        (when (seq citations)
          (str "\n\nStated by: " (str/join ", " citations)))
        (when rule-id (str "\nRule: " rule-id))))
